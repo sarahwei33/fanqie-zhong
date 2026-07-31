@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>蕃茄鐘</title>
+<style>
+  :root {
+    --red: #e64b3c;
+    --green: #3cb878;
+    --blue: #4b8fe6;
+    --bg: #fdf6f2;
+    --text: #2c2c2c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: -apple-system, "PingFang TC", "Noto Sans TC", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    transition: background 0.4s ease;
+  }
+  body.work { background: #fdf0ee; }
+  body.short-break { background: #eefbf3; }
+  body.long-break { background: #eef4fd; }
+
+  .card {
+    background: #fff;
+    border-radius: 24px;
+    padding: 40px 48px;
+    box-shadow: 0 10px 40px rgba(0,0,0,0.08);
+    text-align: center;
+    width: 360px;
+  }
+
+  h1 {
+    font-size: 22px;
+    margin: 0 0 4px;
+  }
+
+  .mode-label {
+    font-size: 14px;
+    color: #888;
+    margin-bottom: 20px;
+    letter-spacing: 1px;
+  }
+
+  .timer {
+    font-size: 72px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    margin: 10px 0 24px;
+    color: var(--red);
+    transition: color 0.4s ease;
+  }
+  .timer.short-break { color: var(--green); }
+  .timer.long-break { color: var(--blue); }
+
+  .progress-ring {
+    margin: 0 auto 20px;
+  }
+
+  .controls {
+    display: flex;
+    gap: 12px;
+    justify-content: center;
+    margin-bottom: 20px;
+  }
+
+  button {
+    border: none;
+    border-radius: 12px;
+    padding: 10px 20px;
+    font-size: 15px;
+    cursor: pointer;
+    transition: transform 0.1s ease, opacity 0.2s ease;
+    font-family: inherit;
+  }
+  button:active { transform: scale(0.96); }
+
+  #startPause {
+    background: var(--red);
+    color: white;
+    min-width: 100px;
+    font-weight: 600;
+  }
+  body.short-break #startPause { background: var(--green); }
+  body.long-break #startPause { background: var(--blue); }
+
+  #reset {
+    background: #eee;
+    color: #555;
+  }
+
+  .sessions {
+    font-size: 14px;
+    color: #999;
+    margin-bottom: 16px;
+  }
+
+  .tomatoes {
+    font-size: 20px;
+    letter-spacing: 4px;
+    margin-bottom: 16px;
+    min-height: 24px;
+  }
+
+  .settings {
+    display: flex;
+    justify-content: space-between;
+    font-size: 13px;
+    color: #999;
+    border-top: 1px solid #f0f0f0;
+    padding-top: 14px;
+  }
+  .settings label { display: block; margin-bottom: 4px; }
+  .settings input {
+    width: 50px;
+    text-align: center;
+    border: 1px solid #ddd;
+    border-radius: 6px;
+    padding: 4px;
+    font-size: 14px;
+    font-family: inherit;
+  }
+</style>
+</head>
+<body class="work">
+  <div class="card">
+    <h1>🍅 蕃茄鐘</h1>
+    <div class="mode-label" id="modeLabel">專注時間</div>
+    <div class="timer work" id="timer">25:00</div>
+    <div class="tomatoes" id="tomatoes"></div>
+    <div class="controls">
+      <button id="startPause">開始</button>
+      <button id="reset">重設</button>
+      <button id="skip">跳過</button>
+    </div>
+    <div class="sessions" id="sessionInfo">第 1 個蕃茄鐘</div>
+    <div class="settings">
+      <div>
+        <label>專注(分)</label>
+        <input type="number" id="workLen" value="25" min="1" max="90">
+      </div>
+      <div>
+        <label>短休息(分)</label>
+        <input type="number" id="shortLen" value="5" min="1" max="30">
+      </div>
+      <div>
+        <label>長休息(分)</label>
+        <input type="number" id="longLen" value="15" min="1" max="60">
+      </div>
+    </div>
+  </div>
+
+<audio id="dingSound" preload="auto">
+  <source src="data:audio/wav;base64,UklGRl9vT19XQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=" type="audio/wav">
+</audio>
+
+<script>
+(function () {
+  const body = document.body;
+  const timerEl = document.getElementById('timer');
+  const modeLabel = document.getElementById('modeLabel');
+  const startPauseBtn = document.getElementById('startPause');
+  const resetBtn = document.getElementById('reset');
+  const skipBtn = document.getElementById('skip');
+  const sessionInfo = document.getElementById('sessionInfo');
+  const tomatoesEl = document.getElementById('tomatoes');
+  const workLenInput = document.getElementById('workLen');
+  const shortLenInput = document.getElementById('shortLen');
+  const longLenInput = document.getElementById('longLen');
+
+  const MODES = {
+    work: { label: '專注時間', cls: 'work' },
+    short: { label: '短休息', cls: 'short-break' },
+    long: { label: '長休息', cls: 'long-break' }
+  };
+
+  let mode = 'work';
+  let secondsLeft = 25 * 60;
+  let running = false;
+  let intervalId = null;
+  let completedTomatoes = 0;
+  const CYCLES_BEFORE_LONG_BREAK = 4;
+
+  function getLen(m) {
+    if (m === 'work') return Math.max(1, parseInt(workLenInput.value) || 25) * 60;
+    if (m === 'short') return Math.max(1, parseInt(shortLenInput.value) || 5) * 60;
+    return Math.max(1, parseInt(longLenInput.value) || 15) * 60;
+  }
+
+  function formatTime(s) {
+    const m = Math.floor(s / 60).toString().padStart(2, '0');
+    const sec = (s % 60).toString().padStart(2, '0');
+    return `${m}:${sec}`;
+  }
+
+  function applyModeStyles() {
+    body.classList.remove('work', 'short-break', 'long-break');
+    timerEl.classList.remove('work', 'short-break', 'long-break');
+    body.classList.add(MODES[mode].cls);
+    timerEl.classList.add(MODES[mode].cls);
+    modeLabel.textContent = MODES[mode].label;
+  }
+
+  function updateDisplay() {
+    timerEl.textContent = formatTime(secondsLeft);
+    document.title = `${formatTime(secondsLeft)} - ${MODES[mode].label} 🍅`;
+    tomatoesEl.textContent = '🍅'.repeat(completedTomatoes % CYCLES_BEFORE_LONG_BREAK) +
+      '〇'.repeat(CYCLES_BEFORE_LONG_BREAK - (completedTomatoes % CYCLES_BEFORE_LONG_BREAK) - (mode === 'work' ? 0 : 0));
+    sessionInfo.textContent = `已完成 ${completedTomatoes} 個蕃茄鐘`;
+  }
+
+  function playChime() {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.connect(g);
+      g.connect(ctx.destination);
+      o.frequency.value = 880;
+      g.gain.setValueAtTime(0.15, ctx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6);
+      o.start();
+      o.stop(ctx.currentTime + 0.6);
+    } catch (e) {}
+  }
+
+  function notify(text) {
+    playChime();
+    if ('Notification' in window && Notification.permission === 'granted') {
+      new Notification('蕃茄鐘', { body: text });
+    }
+  }
+
+  function switchMode(nextMode) {
+    mode = nextMode;
+    secondsLeft = getLen(mode);
+    applyModeStyles();
+    updateDisplay();
+  }
+
+  function tick() {
+    secondsLeft--;
+    if (secondsLeft < 0) {
+      if (mode === 'work') {
+        completedTomatoes++;
+        const isLongBreak = completedTomatoes % CYCLES_BEFORE_LONG_BREAK === 0;
+        notify(isLongBreak ? '完成一輪！休息一下吧 ☕' : '專注時間結束，休息一下吧 🌿');
+        switchMode(isLongBreak ? 'long' : 'short');
+      } else {
+        notify('休息結束，回來專注吧 🍅');
+        switchMode('work');
+      }
+      pause();
+      updateDisplay();
+      return;
+    }
+    updateDisplay();
+  }
+
+  function start() {
+    if (running) return;
+    running = true;
+    startPauseBtn.textContent = '暫停';
+    intervalId = setInterval(tick, 1000);
+    if ('Notification' in window && Notification.permission === 'default') {
+      Notification.requestPermission();
+    }
+  }
+
+  function pause() {
+    running = false;
+    startPauseBtn.textContent = '開始';
+    clearInterval(intervalId);
+  }
+
+  function reset() {
+    pause();
+    secondsLeft = getLen(mode);
+    updateDisplay();
+  }
+
+  startPauseBtn.addEventListener('click', () => {
+    running ? pause() : start();
+  });
+
+  resetBtn.addEventListener('click', reset);
+
+  skipBtn.addEventListener('click', () => {
+    pause();
+    if (mode === 'work') {
+      completedTomatoes++;
+      const isLongBreak = completedTomatoes % CYCLES_BEFORE_LONG_BREAK === 0;
+      switchMode(isLongBreak ? 'long' : 'short');
+    } else {
+      switchMode('work');
+    }
+  });
+
+  [workLenInput, shortLenInput, longLenInput].forEach(input => {
+    input.addEventListener('change', () => {
+      if (!running) {
+        secondsLeft = getLen(mode);
+        updateDisplay();
+      }
+    });
+  });
+
+  applyModeStyles();
+  updateDisplay();
+})();
+</script>
+</body>
+</html>
